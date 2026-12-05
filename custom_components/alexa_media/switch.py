@@ -771,7 +771,8 @@ class SmartSwitch(CoordinatorEntity, SwitchDevice):
         if not isinstance(response, dict):
             # If something failed any state is possible, fallback to a full refresh
             confirmation.push_async_callback(self.coordinator.async_request_refresh)
-            return
+            # Amazon refuses this endpoint for many accounts; do not report success.
+            raise HomeAssistantError("Alexa did not accept the smart-home command")
 
         control_responses = response.get("controlResponses", [])
         if not control_responses:

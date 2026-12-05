@@ -21,6 +21,7 @@ from custom_components.alexa_media.alexa_entity import (
     retain_entity_samples,
     sensor_polling_endpoints,
 )
+from custom_components.alexa_media.device_metadata import DeviceMetadata
 from custom_components.alexa_media.discovery_routing import (
     invalidate_discovery_authentication,
 )
@@ -2005,3 +2006,78 @@ async def test_graphql_poll_keeps_valid_light_candidates(
         _publish_brightness_poll(light, raw["bulb"], 2, light_module.monotonic())
         await light.async_turn_on(hs_color=(0, 100))
         assert setter.await_args.kwargs["color"][2] == level
+
+
+# Regression tests for defects found in review of this change.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls", [AlexaLight, SmartSwitch])
+async def test_refused_legacy_command_is_an_error(monkeypatch, cls):
+    """An unmapped entity whose legacy write is refused must not look successful."""
+    login = SimpleNamespace(email="test")
+    coordinator = MagicMock(async_request_refresh=AsyncMock())
+    details = {
+        "id": "device",
+        "name": "Device",
+        "brightness": False,
+        "color": False,
+        "color_temperature": False,
+    }
+    entity = cls(coordinator, login, details)
+    account = {"login_obj": login, "control_endpoint_snapshot": (login, [])}
+    entity.hass = SimpleNamespace(
+        data={DATA_ALEXAMEDIA: {"accounts": {"test": account}}}
+    )
+    # AlexaPy returns None for a 403 from /api/phoenix/state.
+    monkeypatch.setattr(AlexaAPI, "set_light_state", AsyncMock(return_value=None))
+    monkeypatch.setattr(entity, "schedule_update_ha_state", MagicMock())
+
+    with pytest.raises(HomeAssistantError, match="did not accept"):
+        await entity.async_turn_on()
+    coordinator.async_request_refresh.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_dimmest_brightness_stays_on(graph_ql_light):
+    """HA brightness 1 is sent as 1 percent, not rounded down to 0."""
+    light, setter = graph_ql_light
+    await light.async_turn_on(brightness=1)
+    assert setter.await_args.kwargs["brightness"] == 1
+
+
+@pytest.mark.asyncio
+async def test_color_without_reading_keeps_known_brightness(graph_ql_light):
+    """A color write with no fresh reading reuses the known level, not full."""
+    light, setter = graph_ql_light
+    light._requested_ha_brightness = 128
+    await light.async_turn_on(hs_color=(0, 100))
+    assert setter.await_args.kwargs["color"][2] == pytest.approx(128 / 255)
+
+
+@pytest.mark.asyncio
+async def test_brightness_fallback_follows_later_readbacks(graph_ql_light):
+    """A reading that goes missing must not restore an older cached value."""
+    light, _ = graph_ql_light
+    light.coordinator.data = {"bulb": [_light_sample("Brightness", "brightness", 50)]}
+    await light.async_turn_on()
+    assert light.brightness == 128
+    light.coordinator.data = {"bulb": [_light_sample("Brightness", "brightness", 60)]}
+    light._handle_coordinator_update()
+    light.coordinator.data = {}
+    assert light.brightness == 153
+
+
+def test_malformed_metadata_keeps_last_good_snapshot():
+    """One malformed row rejects the read; a genuinely empty list is applied."""
+    metadata = DeviceMetadata()
+    metadata.inventory(metadata.begin(), [{"serialNumber": "echo"}])
+    row = {"deviceSerialNumber": "echo", "pairedDeviceList": [{"address": "aa"}]}
+    assert metadata.publish("bluetooth", metadata.begin(), [row])
+
+    assert not metadata.publish("bluetooth", metadata.begin(), [None])
+    assert metadata.publish_bluetooth("echo", metadata.begin(), [None]) is None
+    assert metadata.read("bluetooth", "echo") == row
+
+    assert metadata.publish("bluetooth", metadata.begin(), [])
+    assert metadata.read("bluetooth", "echo") is None

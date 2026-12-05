@@ -37,15 +37,14 @@ class DeviceMetadata:
     def publish(self, kind, sequence, rows):
         """Apply a usable collection and keep failures from changing its state."""
         if (
-            not isinstance(rows, list)
+            not _rows_usable(rows)
             or sequence <= self.snapshots.get(kind, (0, {}))[0]
         ):
             return False
         self.snapshots[kind] = sequence, {
             serial: deepcopy(row)
             for row in rows
-            if isinstance(row, dict)
-            and (serial := row.get("deviceSerialNumber")) in self.serials
+            if (serial := row.get("deviceSerialNumber")) in self.serials
             and self.serials[serial] <= sequence
         }
         return True
@@ -53,7 +52,7 @@ class DeviceMetadata:
     def publish_bluetooth(self, serial, sequence, rows):
         """Apply a push-triggered read to its device only."""
         if (
-            not isinstance(rows, list)
+            not _rows_usable(rows)
             or serial not in self.serials
             or sequence < self.serials[serial]
             or sequence
@@ -67,7 +66,7 @@ class DeviceMetadata:
             (
                 row
                 for row in rows
-                if isinstance(row, dict) and row.get("deviceSerialNumber") == serial
+                if row.get("deviceSerialNumber") == serial
             ),
             {"deviceSerialNumber": serial, "pairedDeviceList": []},
         )
@@ -82,6 +81,11 @@ class DeviceMetadata:
             if push_sequence > sequence:
                 return deepcopy(row)
         return deepcopy(rows.get(serial))
+
+
+def _rows_usable(rows):
+    """Accept a list of rows, empty included; one malformed row spoils the read."""
+    return isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
 
 
 def metadata_rows(response, name):

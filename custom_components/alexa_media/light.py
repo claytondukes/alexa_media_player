@@ -24,7 +24,7 @@ from homeassistant.components.light import (
     LightEntity,
 )
 from homeassistant.core import callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util.color import (
     color_hs_to_RGB,
@@ -420,6 +420,15 @@ class AlexaLight(CoordinatorEntity, LightEntity):
             self._color_brightness_observation, self._color_brightness = (
                 self._color_brightness_sample()
             )
+        if self._observed_brightness is not None:
+            # Keep the fallback current so an expired reading cannot restore an older value.
+            observed = alexa_brightness_to_ha(
+                parse_brightness_from_coordinator(
+                    self.coordinator, self.alexa_entity_id, self._requested_brightness_at
+                )
+            )
+            if observed is not None:
+                self._observed_brightness = observed
         if self._color_before_request is not None:
             hs, kelvin = self._confirmed_colors()
             if hs is not None or kelvin is not None:
@@ -583,7 +592,8 @@ class AlexaLight(CoordinatorEntity, LightEntity):
                 if level is None:
                     _, level = self._color_brightness_sample()
                 if level is None:
-                    level = 1
+                    current = self.brightness
+                    level = current / 255 if current else 1
                 color = (adjusted_hs[0], adjusted_hs[1] / 100, level)
             color_before = self._color_samples()
             # A coordinator poll may collect a newer sample during the write.
@@ -594,7 +604,7 @@ class AlexaLight(CoordinatorEntity, LightEntity):
                 power_on,
                 on_accepted=lambda: record_accepted_state(requested_at, color_before),
                 confirmation=confirmation,
-                brightness=round(percent) if percent is not None else None,
+                brightness=max(1, round(percent)) if percent is not None else None,
                 color=color,
                 color_temperature=(
                     round(adjusted_kelvin) if adjusted_kelvin is not None else None
@@ -612,7 +622,8 @@ class AlexaLight(CoordinatorEntity, LightEntity):
         )
         if not isinstance(response, dict):
             confirmation.push_async_callback(self.coordinator.async_request_refresh)
-            return
+            # Amazon refuses this endpoint for many accounts; do not report success.
+            raise HomeAssistantError("Alexa did not accept the smart-home command")
         control_responses = response.get("controlResponses", [])
         if not control_responses:
             confirmation.push_async_callback(self.coordinator.async_request_refresh)
