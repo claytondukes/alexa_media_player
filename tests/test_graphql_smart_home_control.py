@@ -2068,6 +2068,23 @@ async def test_brightness_fallback_follows_later_readbacks(graph_ql_light):
     assert light.brightness == 153
 
 
+@pytest.mark.asyncio
+async def test_brightness_fallback_follows_readbacks_after_explicit_write(
+    graph_ql_light,
+):
+    """A confirmed reading after an explicit write outlives the requested value."""
+    light, _ = graph_ql_light
+    with freeze_time("2026-12-04T12:00:00Z", real_asyncio=True) as clock:
+        await light.async_turn_on(brightness=204)
+        clock.tick(timedelta(seconds=1))
+        light.coordinator.data = {
+            "bulb": [_light_sample("Brightness", "brightness", 60)]
+        }
+        light._handle_coordinator_update()
+        light.coordinator.data = {}
+        assert light.brightness == 153
+
+
 def test_malformed_metadata_keeps_last_good_snapshot():
     """One malformed row rejects the read; a genuinely empty list is applied."""
     metadata = DeviceMetadata()

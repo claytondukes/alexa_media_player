@@ -420,15 +420,14 @@ class AlexaLight(CoordinatorEntity, LightEntity):
             self._color_brightness_observation, self._color_brightness = (
                 self._color_brightness_sample()
             )
-        if self._observed_brightness is not None:
-            # Keep the fallback current so an expired reading cannot restore an older value.
-            observed = alexa_brightness_to_ha(
-                parse_brightness_from_coordinator(
-                    self.coordinator, self.alexa_entity_id, self._requested_brightness_at
-                )
+        # Keep the fallback current so an expired reading cannot restore an older value.
+        observed = alexa_brightness_to_ha(
+            parse_brightness_from_coordinator(
+                self.coordinator, self.alexa_entity_id, self._requested_brightness_at
             )
-            if observed is not None:
-                self._observed_brightness = observed
+        )
+        if observed is not None:
+            self._observed_brightness = observed
         if self._color_before_request is not None:
             hs, kelvin = self._confirmed_colors()
             if hs is not None or kelvin is not None:
